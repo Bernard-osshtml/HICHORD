@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>HiChord Pro - Fixed Analog</title>
+    <style>
+        :root {
+            --body-bg: #d1d1d1;
+            --case-bg: #ececec;
+            --pad-bg: #fdfaf3;
+            --display-bg: #121212;
+            --accent: #00ffcc;
+        }
+
+        /* TRAVA TOTAL DE MOVIMENTO DA TELA */
+        * { 
+            box-sizing: border-box; 
+            -webkit-tap-highlight-color: transparent; 
+            user-select: none;
+            touch-action: none; 
+        }
+
+        body {
+            background-color: var(--body-bg);
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+        }
+
+        .hichord-case {
+            width: 95vw;
+            height: 53.43vw;
+            max-width: 850px;
+            max-height: 478px;
+            background-color: var(--case-bg);
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            border: 1px solid #bbb;
+            display: grid;
+            grid-template-columns: 0.35fr 1fr;
+            padding: 15px;
+            gap: 15px;
+        }
+
+        .left-panel {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-around;
+            background: rgba(0,0,0,0.05);
+            border-radius: 15px;
+        }
+
+        /* BASE DO ANALÓGICO */
+        .joy-base {
+            width: 120px;
+            height: 120px;
+            background: #ccc;
+            border-radius: 50%;
+            border: 4px solid #bbb;
+            position: relative;
+            box-shadow: inset 4px 4px 10px rgba(0,0,0,0.1);
+            cursor: crosshair;
+        }
+
+        /* O PONTINHO QUE MEXE */
+        .joy-stick {
+            width: 50px;
+            height: 50px;
+            background: radial-gradient(circle, #fff, #999);
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 5px 10px rgba(0,0,0,0.3);
+            pointer-events: none; /* Deixa o toque passar para a base */
+            will-change: top, left;
+        }
+
+        .right-panel { display: grid; grid-template-rows: 70px 1fr; gap: 10px; }
+        .top-row { display: grid; grid-template-columns: 1.5fr 0.6fr 0.6fr 0.8fr 0.8fr; gap: 8px; }
+
+        .display {
+            background: var(--display-bg);
+            border-radius: 8px;
+            color: var(--accent);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.5rem;
+            font-weight: bold;
+            border: 2px solid #000;
+        }
+
+        .fn-btn {
+            border-radius: 8px; border: none; background: #444;
+            color: white; font-size: 1.2rem;
+            box-shadow: 0 3px 0 #222;
+        }
+
+        .pads-container { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, 1fr); gap: 10px; }
+
+        .pad {
+            background-color: var(--pad-bg);
+            border-radius: 12px; border: none;
+            box-shadow: 0 4px 0 #bbb;
+        }
+
+        .pad.active {
+            background-color: #ddd;
+            box-shadow: none;
+            transform: translateY(4px);
+        }
+
+        .pad.long { grid-row: span 2; }
+    </style>
+</head>
+<body>
+
+<div class="hichord-case">
+    <div class="left-panel">
+        <div style="font-weight: 900; font-style: italic;">HiChord</div>
+        <div class="joy-base" id="joy-base">
+            <div class="joy-stick" id="joy-stick"></div>
+        </div>
+        <div style="font-size: 10px; color: #888;">EXPRESSION</div>
+    </div>
+
+    <div class="right-panel">
+        <div class="top-row">
+            <div class="display" id="chord-display">--</div>
+            <button class="fn-btn" onclick="changeVol(-0.1)">-</button>
+            <button class="fn-btn" onclick="changeVol(0.1)">+</button>
+            <button class="fn-btn" style="background:#888" onclick="changeKey()">K</button>
+            <button class="fn-btn" style="background:#ff4444">🕒</button>
+        </div>
+        
+        <div class="pads-container">
+            <button class="pad" data-degree="1"></button>
+            <button class="pad" data-degree="2"></button>
+            <button class="pad" data-degree="3"></button>
+            <button class="pad long" data-degree="7"></button>
+            <button class="pad" data-degree="4"></button>
+            <button class="pad" data-degree="5"></button>
+            <button class="pad" data-degree="6"></button>
+        </div>
+    </div>
+</div>
+
+<script>
+    class CrystalSynth {
+        constructor() {
+            this.ctx = null; this.master = null;
+            this.activeVoices = []; this.vol = 0.5;
+            this.smoothTime = 0.12; 
+        }
+        init() {
+            if (this.ctx) return;
+            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            this.master = this.ctx.createGain();
+            this.master.gain.value = this.vol;
+            this.master.connect(this.ctx.destination);
+        }
+        playChord(freqs) {
+            this.init();
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            const now = this.ctx.currentTime;
+
+            if (this.activeVoices.length !== freqs.length) {
+                this.activeVoices.forEach(v => {
+                    v.gain.gain.cancelScheduledValues(now);
+                    v.gain.gain.exponentialRampToValueAtTime(0.001, now + this.smoothTime);
+                    v.osc.stop(now + this.smoothTime + 0.1);
+                });
+                this.activeVoices = [];
+                freqs.forEach(f => {
+                    const g = this.ctx.createGain();
+                    const o = this.ctx.createOscillator();
+                    o.type = 'sawtooth';
+                    o.frequency.setValueAtTime(f, now);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(0.08, now + this.smoothTime);
+                    o.connect(g); g.connect(this.master);
+                    o.start();
+                    this.activeVoices.push({ osc: o, gain: g });
+                });
+            } else {
+                this.activeVoices.forEach((v, i) => {
+                    v.osc.frequency.cancelScheduledValues(now);
+                    v.osc.frequency.exponentialRampToValueAtTime(freqs[i], now + this.smoothTime);
+                });
+            }
+        }
+        stopAll() {
+            if (!this.ctx) return;
+            const now = this.ctx.currentTime;
+            this.activeVoices.forEach(v => {
+                v.gain.gain.cancelScheduledValues(now);
+                v.gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+                v.osc.stop(now + 0.3);
+            });
+            this.activeVoices = [];
+        }
+    }
+
+    const synth = new CrystalSynth();
+    const notes = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+    const majorScale = [0, 2, 4, 5, 7, 9, 11];
+    let state = { key: 0, degree: null, joyY: 0, smoothedY: 0, lastHash: "" };
+
+    function refresh() {
+        if (!state.degree) {
+            synth.stopAll();
+            document.getElementById('chord-display').innerText = "--";
+            state.lastHash = "";
+            return;
+        }
+
+        state.smoothedY += (state.joyY - state.smoothedY) * 0.15;
+        const val = state.smoothedY;
+        const rootIdx = (state.key + majorScale[state.degree - 1]) % 12;
+        const isMinor = [2, 3, 6].includes(state.degree);
+        
+        let intervals = [0, isMinor ? 3 : 4, 7]; 
+        if (val > 0.3) intervals.push(isMinor ? 10 : 11);
+        if (val > 0.6) intervals.push(14);
+        if (val > 0.8) intervals.push(17);
+        if (val < -0.5) intervals = [0, isMinor ? 3 : 4];
+
+        const spread = 1 + (val * 0.5);
+        const freqs = intervals.map((inv, index) => {
+            let midi = rootIdx + 48 + inv;
+            if (index > 0) {
+                midi += (Math.floor(index * (spread - 1)) * 12);
+            }
+            return 440 * Math.pow(2, (midi - 69) / 12);
+        });
+
+        const hash = `${rootIdx}-${intervals.length}-${Math.round(val * 20)}`;
+        if (hash === state.lastHash) return;
+        state.lastHash = hash;
+
+        let suffix = isMinor ? "m" : "";
+        if (val > 0.8) suffix += " (11)";
+        else if (val > 0.6) suffix += "9";
+        else if (val > 0.3) suffix += "7";
+
+        document.getElementById('chord-display').innerText = notes[rootIdx] + suffix;
+        synth.playChord(freqs);
+    }
+
+    // --- LÓGICA DO ANALÓGICO COM FIX PARA MOBILE ---
+    const joyBase = document.getElementById('joy-base');
+    const joyStick = document.getElementById('joy-stick');
+
+    function handlePointer(e) {
+        // Bloqueia comportamento padrão do navegador
+        if (e.cancelable) e.preventDefault();
+        
+        const rect = joyBase.getBoundingClientRect();
+        // Calcula o centro da base
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        
+        // Distância do toque em relação ao centro
+        let x = (e.clientX - centerX) / (rect.width / 2);
+        let y = (e.clientY - centerY) / (rect.height / 2);
+        
+        // Limita o movimento dentro de um círculo (valor entre -1 e 1)
+        const distance = Math.sqrt(x*x + y*y);
+        if (distance > 1) {
+            x /= distance;
+            y /= distance;
+        }
+
+        // Atualiza estado e visual
+        state.joyY = -y; // Inverte Y para cima ser positivo
+        joyStick.style.left = `${50 + (x * 40)}%`;
+        joyStick.style.top = `${50 + (y * 40)}%`;
+        
+        if (state.degree) refresh();
+    }
+
+    // Eventos de Ponteiro (suporta mouse e touch simultaneamente)
+    joyBase.addEventListener('pointerdown', (e) => {
+        joyBase.setPointerCapture(e.pointerId); // Prende o toque na base
+        handlePointer(e);
+        
+        const onMove = (moveEv) => handlePointer(moveEv);
+        const onUp = () => {
+            state.joyY = 0;
+            joyStick.style.left = '50%';
+            joyStick.style.top = '50%';
+            if (state.degree) refresh();
+            joyBase.removeEventListener('pointermove', onMove);
+        };
+
+        joyBase.addEventListener('pointermove', onMove);
+        joyBase.addEventListener('pointerup', onUp, { once: true });
+        joyBase.addEventListener('pointercancel', onUp, { once: true });
+    });
+
+    // --- PAD CONTROLS ---
+    function changeVol(d) { 
+        synth.vol = Math.max(0, Math.min(1, synth.vol + d)); 
+        if(synth.master) synth.master.gain.setTargetAtTime(synth.vol, synth.ctx.currentTime, 0.05); 
+    }
+    
+    function changeKey() { 
+        state.key = (state.key + 1) % 12; 
+        document.getElementById('chord-display').innerText = "KEY: " + notes[state.key]; 
+    }
+
+    document.querySelectorAll('.pad').forEach(p => {
+        const start = (e) => {
+            e.preventDefault();
+            synth.init();
+            state.degree = parseInt(p.dataset.degree);
+            p.classList.add('active');
+            refresh();
+        };
+        const end = () => {
+            state.degree = null;
+            p.classList.remove('active');
+            refresh();
+        };
+        p.addEventListener('pointerdown', start);
+        p.addEventListener('pointerup', end);
+        p.addEventListener('pointerleave', end);
+    });
+
+    // Loop suave de atualização
+    setInterval(() => { if (state.degree) refresh(); }, 30);
+</script>
+</body>
+</html>
